@@ -91,7 +91,7 @@ jobs:
           if [ ! -e NoMount/.git ]; then rm -rf NoMount; fi
 
           # 1. Das originale Skript genau so ausführen, wie du es wolltest
-          curl https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh | bash -
+          curl -fsSL https://raw.githubusercontent.com/maxsteeel/nomount/refs/tags/v2.3.1/kernel/setup.sh | bash -s v2.3.1
           
           # 2. Den fehleranfälligen Symlink durch echte Dateien ersetzen (wichtig für den out-Ordner!)
           rm -f fs/nomount
