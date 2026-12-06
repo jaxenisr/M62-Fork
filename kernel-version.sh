@@ -63,7 +63,12 @@ patch_level() {
     base=$(git -C "$ROOT" log -n1 --format=%H -G'^#define[[:space:]]SUSFS_VERSION' -- include/linux/susfs.h 2>/dev/null || true)
     [ -n "$base" ] || base=$(git -C "$ROOT" log -n1 --format=%H -- include/linux/susfs.h 2>/dev/null || true)
     [ -n "$base" ] || { echo 0; return; }
-    git -C "$ROOT" rev-list --count "$base"..HEAD 2>/dev/null || echo 0
+    # Only commits that touch kernel source advance PATCH. CI, packaging and
+    # documentation commits are not part of the kernel, and counting them
+    # used to inflate the version that ships in uname -r and the zip name.
+    git -C "$ROOT" rev-list --count "$base"..HEAD -- \
+        arch block crypto drivers fs include init ipc kernel lib mm net \
+        scripts security sound virt 2>/dev/null || echo 0
 }
 
 compute_version() {
