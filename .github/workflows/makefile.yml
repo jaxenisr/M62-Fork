@@ -10,11 +10,30 @@ on:
 
 jobs:
   build:
-    name: Build Original Kernel
+    name: Build Original Kernel (${{ matrix.label }})
     runs-on: ubuntu-24.04
+    strategy:
+      # The variants are independent packages; one failing should not cancel the
+      # other.
+      fail-fast: false
+      matrix:
+        include:
+          # The standard kernel keeps the NoMount feature that CI patches into
+          # the tree.
+          - label: with NoMount
+            nomount: "1"
+            zip_prefix: Star7KRNL-Original
+            artifact: Star7KRNL-Original-Package
+          # The very same kernel with NoMount removed before the config is
+          # merged, so none of it is compiled in.
+          - label: without NoMount
+            nomount: "0"
+            zip_prefix: Star7KRNL-NoMountOff
+            artifact: Star7KRNL-NoMountOff-Package
     outputs:
       # GITHUB_ENV does not cross job boundaries, so the release job needs the
-      # version as an explicit output.
+      # version as an explicit output. Both matrix legs derive the same value,
+      # so whichever finishes last provides it.
       pkg_tag: ${{ steps.version.outputs.pkg_tag }}
       susfs_version: ${{ steps.version.outputs.susfs_version }}
     steps:
@@ -85,6 +104,7 @@ jobs:
           bash KernelSU-Next/kernel/setup.sh origin/legacy-susfs-v230
 
       - name: "💡 Setup NoMount"
+        if: matrix.nomount == '1'
         run: |
           # Checkout leaves an empty directory for the uninitialized submodule.
           # The upstream setup script only clones when NoMount does not exist.
@@ -104,6 +124,16 @@ jobs:
             for c in arch/arm64/configs/*.config; do echo "CONFIG_NOMOUNT=y" >> "$c"; done
           fi
 
+      - name: "💡 Remove NoMount"
+        if: matrix.nomount == '0'
+        run: |
+          # This variant is the same kernel without the feature. NoMount ships
+          # its own fs/nomount directory and needs the fs/Kconfig and fs/Makefile
+          # hooks below it, so leaving it out is not just a matter of skipping
+          # the setup step: fs/Kconfig sources fs/nomount/Kconfig, which would
+          # fail the config merge. The upstream script's --cleanup mode removes
+          # the symlink and the hooks.
+          curl -fsSL https://raw.githubusercontent.com/maxsteeel/nomount/refs/tags/v2.3.1/kernel/setup.sh | bash -s -- --cleanup
 
       - name: "🏷️Resolve package version"
         id: version
@@ -128,23 +158,27 @@ jobs:
 
 
       - name: "🐎Build Unified Kernel Package"
+        env:
+          # build.sh aborts when the merged config lacks CONFIG_NOMOUNT; this
+          # tells it the absence is intentional in the NoMount-free variant.
+          NOMOUNT: ${{ matrix.nomount }}
         run: |
           chmod +x build.sh
           ./build.sh -m all -k y -r n -v "$PKG_TAG"
 
-      - name: "💫Prepare Original ZIP for upload"
+      - name: "💫Prepare ZIP for upload"
         run: |
           mkdir -p ${{ github.workspace }}/upload
           cp build/*.zip ${{ github.workspace }}/upload/
           cd ${{ github.workspace }}/upload/
-          mv *.zip "Star7KRNL-Original-${PKG_TAG}.zip"
+          mv *.zip "${{ matrix.zip_prefix }}-${PKG_TAG}.zip"
           echo "=== Files in upload directory ==="
           ls -la ${{ github.workspace }}/upload/
 
-      - name: "😎Upload Original ZIP as artifact"
+      - name: "😎Upload ZIP as artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: "Star7KRNL-Original-Package"
+          name: ${{ matrix.artifact }}
           path: ${{ github.workspace }}/upload/*.zip
 
   build-droidspaces:
@@ -310,6 +344,12 @@ jobs:
           name: "Star7KRNL-Original-Package"
           path: release-assets
 
+      - name: "📥Download NoMountFree Package"
+        uses: actions/download-artifact@v8
+        with:
+          name: "Star7KRNL-NoMountOff-Package"
+          path: release-assets
+
       - name: "📥Download Droidspaces Package"
         uses: actions/download-artifact@v8
         with:
@@ -342,7 +382,8 @@ jobs:
 
             **Included Kernel Variants:**
             1. **Star7KRNL-Original** - standard kernel, one unified package for all supported devices
-            2. **Star7KRNL-Droidspaces** - same kernel plus the Droidspaces container runtime, one unified package for all supported devices
+            2. **Star7KRNL-NoMountOff** - the standard kernel compiled without NoMount, one unified package for all supported devices
+            3. **Star7KRNL-Droidspaces** - same kernel plus the Droidspaces container runtime, one unified package for all supported devices
 
             **Supported Devices (one package covers all of them):**
             - Exynos 9820: beyond0lte (S10e), beyond1lte (S10), beyond2lte (S10+), beyondx (S10 5G)
@@ -352,6 +393,11 @@ jobs:
 
             **For Star7KRNL-Original kernels:**
             1. Flash the kernel zip file - one package covers every supported device listed above, so there is nothing to choose per model
+            2. Download and install the KernelSU-Next Manager from: [KernelSU-Next Releases](https://github.com/KernelSU-Next/KernelSU-Next/releases/latest)
+            3. **[Optional]** For SUSFS functionality, install the SUSFS module from: [SuSFS Module Releases](https://github.com/sidex15/susfs4ksu-module/releases/latest)
+
+            **For Star7KRNL-NoMountOff kernels:**
+            1. Flash the kernel zip file - identical to the Original package, except that NoMount is not compiled in
             2. Download and install the KernelSU-Next Manager from: [KernelSU-Next Releases](https://github.com/KernelSU-Next/KernelSU-Next/releases/latest)
             3. **[Optional]** For SUSFS functionality, install the SUSFS module from: [SuSFS Module Releases](https://github.com/sidex15/susfs4ksu-module/releases/latest)
 
